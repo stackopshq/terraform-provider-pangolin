@@ -142,7 +142,10 @@ func (d *DomainDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 	}
 
 	cfg.ID = types.StringValue(id)
-	cfg.BaseDomain = types.StringValue(domain.BaseDomain)
+	// Keep the configured spelling: the lookup ignores case and a trailing dot.
+	if cfg.BaseDomain.IsNull() || cfg.BaseDomain.ValueString() == "" {
+		cfg.BaseDomain = types.StringValue(domain.BaseDomain)
+	}
 	cfg.Verified = types.BoolValue(domain.Verified)
 	cfg.Type = types.StringValue(domain.Type)
 	cfg.Failed = types.BoolValue(domain.Failed)
