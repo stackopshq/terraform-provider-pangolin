@@ -163,6 +163,19 @@ func (r *SiteResource) Create(ctx context.Context, req resource.CreateRequest, r
 	plan.Address = types.StringValue(site.Address)
 	plan.NewtID = types.StringValue(defaults.NewtID)
 	plan.NewtSecret = types.StringValue(defaults.NewtSecret)
+
+	// docker_socket_enabled is ignored during creation, so apply it separately.
+	if plan.DockerSocketEnabled.ValueBool() != site.DockerSocketEnabled {
+		site, err = r.client.UpdateSite(ctx, site.SiteID, &client.UpdateSiteRequest{
+			Name:                plan.Name.ValueString(),
+			DockerSocketEnabled: plan.DockerSocketEnabled.ValueBool(),
+		})
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to apply site settings after create", err.Error())
+			return
+		}
+	}
+
 	plan.DockerSocketEnabled = types.BoolValue(site.DockerSocketEnabled)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
