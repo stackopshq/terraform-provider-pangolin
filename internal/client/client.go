@@ -1817,6 +1817,60 @@ func (c *Client) DeleteRole(ctx context.Context, roleID int, replacementRoleID i
 	return err
 }
 
+// --- Role client settings (Pangolin 1.27.0+, licensed) ---
+
+// RoleClientSettings is the per-role client configuration (DNS, split DNS,
+// MTU, exit node) Pangolin pushes to the clients of a role's members. The
+// update route takes a strict body that requires every key, so no field is
+// omitempty: an unset pointer is sent as null.
+type RoleClientSettings struct {
+	Enabled                 bool     `json:"enabled"`
+	OverrideDNS             *bool    `json:"overrideDns"`
+	MTU                     *int     `json:"mtu"`
+	TunnelDNS               *bool    `json:"tunnelDns"`
+	PrimaryDNS              *string  `json:"primaryDns"`
+	SecondaryDNS            *string  `json:"secondaryDns"`
+	ExitNodeTakesPrecedence *bool    `json:"exitNodeTakesPrecedence"`
+	ExitNodeSiteResourceID  *int     `json:"exitNodeSiteResourceId"`
+	ExitNodeLocked          bool     `json:"exitNodeLocked"`
+	MatchDomains            []string `json:"matchDomains"`
+	PreferLocalRoutes       *bool    `json:"preferLocalRoutes"`
+}
+
+// GetRoleClientSettings reads the client settings of a role. A role without
+// stored settings returns the server defaults (disabled, every value null).
+// The server stores matchDomains as sent, duplicates included; they are
+// dropped here so the list fits a Terraform set.
+func (c *Client) GetRoleClientSettings(ctx context.Context, roleID int) (*RoleClientSettings, error) {
+	resp, err := c.doRequest(ctx, "GET", fmt.Sprintf("/role/%d/client-settings", roleID), nil)
+	if err != nil {
+		return nil, err
+	}
+	var s RoleClientSettings
+	if err := json.Unmarshal(resp.Data, &s); err != nil {
+		return nil, fmt.Errorf("failed to parse role client settings: %w", err)
+	}
+	if s.MatchDomains != nil {
+		seen := map[string]bool{}
+		unique := []string{}
+		for _, d := range s.MatchDomains {
+			if !seen[d] {
+				seen[d] = true
+				unique = append(unique, d)
+			}
+		}
+		s.MatchDomains = unique
+	}
+	return &s, nil
+}
+
+// SetRoleClientSettings creates or replaces the client settings of a role.
+// The route has no DELETE; disable and clear the settings to remove them.
+func (c *Client) SetRoleClientSettings(ctx context.Context, roleID int, s *RoleClientSettings) error {
+	_, err := c.doRequest(ctx, "POST", fmt.Sprintf("/role/%d/client-settings", roleID), s)
+	return err
+}
+
 // --- API Keys ---
 
 // APIKey represents a Pangolin API key.

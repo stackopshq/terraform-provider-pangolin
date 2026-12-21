@@ -49,6 +49,7 @@ export PANGOLIN_ORG_ID="your-org-id"
 | `pangolin_target` | Backend target for an HTTP resource |
 | `pangolin_site_resource` | Private site resource (TCP/UDP/SSH via VPN) |
 | `pangolin_role` | Role |
+| `pangolin_role_client_settings` | Client settings (DNS, split DNS, MTU, exit node) pushed to a role's members (Pangolin 1.27+, licensed) |
 | `pangolin_user` | User |
 | `pangolin_domain` | Custom domain |
 | `pangolin_api_key` | API key |
@@ -86,6 +87,7 @@ export PANGOLIN_ORG_ID="your-org-id"
 | `pangolin_resource_roles` | List roles granted access to a resource |
 | `pangolin_site_resources` | List all private site resources |
 | `pangolin_roles` | List all roles |
+| `pangolin_role_client_settings` | Client settings of a role (Pangolin 1.27+, licensed) |
 | `pangolin_users` | List all users |
 | `pangolin_user` | Single user lookup by username + idp_id |
 | `pangolin_user_by_id` | Single user lookup by user_id (root-only; exposes `server_admin`, `email_verified`, `two_factor_setup_requested`) |
