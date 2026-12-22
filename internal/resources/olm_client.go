@@ -69,10 +69,15 @@ func (r *OLMClientResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				},
 			},
 			"olm_id": schema.StringAttribute{
-				Description: "The OLM ID the client authenticates with (paired with `secret`).",
+				Description: "The OLM ID the client authenticates with (paired with `secret`). Leave unset to let Pangolin generate one. Set at creation time; changing it replaces the client.",
+				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIfConfigured(),
+				},
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(1),
 				},
 			},
 			"name": schema.StringAttribute{
@@ -102,11 +107,16 @@ func (r *OLMClientResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Default:     booldefault.StaticBool(false),
 			},
 			"secret": schema.StringAttribute{
-				Description: "The client secret. Only available at creation time; stored in state.",
+				Description: "The client secret. Leave unset to let Pangolin generate one. Set at creation time and not retrievable from the API afterwards; changing it replaces the client. Not available after `terraform import`; leave unset after importing unless replacing the client. Stored in state.",
+				Optional:    true,
 				Computed:    true,
 				Sensitive:   true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIfConfigured(),
+				},
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(1),
 				},
 			},
 		},
@@ -138,10 +148,20 @@ func (r *OLMClientResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
+	// User-configured credentials override Pangolin's defaults.
+	olmID := defaults.OlmID
+	if !plan.OlmID.IsNull() && !plan.OlmID.IsUnknown() {
+		olmID = plan.OlmID.ValueString()
+	}
+	secret := defaults.OlmSecret
+	if !plan.Secret.IsNull() && !plan.Secret.IsUnknown() {
+		secret = plan.Secret.ValueString()
+	}
+
 	olmClient, err := r.client.CreateOLMClient(ctx, &client.CreateOLMClientRequest{
 		Name:   plan.Name.ValueString(),
-		OlmID:  defaults.OlmID,
-		Secret: defaults.OlmSecret,
+		OlmID:  olmID,
+		Secret: secret,
 		Subnet: defaults.Subnet,
 		Type:   "olm",
 	})
@@ -161,9 +181,9 @@ func (r *OLMClientResource) Create(ctx context.Context, req resource.CreateReque
 	plan.Online = types.BoolValue(olmClient.Online)
 	plan.Archived = types.BoolValue(plan.Archived.ValueBool())
 	plan.Blocked = types.BoolValue(plan.Blocked.ValueBool())
-	plan.OlmID = types.StringValue(defaults.OlmID)
-	// The secret is the olmSecret used during creation (not returned by the API).
-	plan.Secret = types.StringValue(defaults.OlmSecret)
+	plan.OlmID = types.StringValue(olmID)
+	// The secret is the one used during creation (not returned by the API).
+	plan.Secret = types.StringValue(secret)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -227,8 +247,7 @@ func (r *OLMClientResource) Update(ctx context.Context, req resource.UpdateReque
 	plan.Archived = types.BoolValue(plan.Archived.ValueBool())
 	plan.Blocked = types.BoolValue(plan.Blocked.ValueBool())
 
-	// olmId is immutable, so its current value is whatever is already in state.
-	plan.OlmID = state.OlmID
+	// olm_id and secret are write-once; UseStateForUnknown preserves them in plan.
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -298,6 +317,6 @@ func (r *OLMClientResource) ImportState(ctx context.Context, req resource.Import
 		Online:   types.BoolValue(olmClient.Online),
 		Archived: types.BoolValue(olmClient.Archived),
 		Blocked:  types.BoolValue(olmClient.Blocked),
-		Secret:   types.StringValue(""), // Secret cannot be recovered after creation.
+		Secret:   types.StringNull(), // Secret cannot be recovered after creation.
 	})...)
 }
