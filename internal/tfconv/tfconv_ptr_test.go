@@ -20,3 +20,18 @@ func TestPtrFromKnownString(t *testing.T) {
 		t.Errorf("\"*\" should give pointer to \"*\", got %v", p)
 	}
 }
+
+func TestPtrFromKnownBool(t *testing.T) {
+	if PtrFromKnownBool(types.BoolNull()) != nil {
+		t.Error("null should give nil")
+	}
+	if PtrFromKnownBool(types.BoolUnknown()) != nil {
+		t.Error("unknown should give nil")
+	}
+	if p := PtrFromKnownBool(types.BoolValue(false)); p == nil || *p {
+		t.Errorf("false should give pointer to false, got %v", p)
+	}
+	if p := PtrFromKnownBool(types.BoolValue(true)); p == nil || !*p {
+		t.Errorf("true should give pointer to true, got %v", p)
+	}
+}

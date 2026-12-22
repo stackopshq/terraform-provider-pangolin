@@ -4113,7 +4113,7 @@ func TestCreateSiteResource_HTTPModeBodyShape(t *testing.T) {
 }
 
 func TestCreateSiteResource_CIDRModeOmitsHTTPFields(t *testing.T) {
-	// Same struct, cidr inputs - confirms the four http-only fields
+	// Same struct, cidr inputs - confirms the five http-only fields
 	// drop out via omitempty so the cidr code path is untouched.
 	var gotBody map[string]json.RawMessage
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -4134,10 +4134,110 @@ func TestCreateSiteResource_CIDRModeOmitsHTTPFields(t *testing.T) {
 		t.Fatalf("CreateSiteResource: %v", err)
 	}
 
-	for _, k := range []string{"scheme", "destinationPort", "domainId", "subdomain"} {
+	for _, k := range []string{"ssl", "scheme", "destinationPort", "domainId", "subdomain"} {
 		if _, present := gotBody[k]; present {
 			t.Errorf("http-only key %q must be omitted in cidr body, got %s", k, gotBody[k])
 		}
+	}
+}
+
+func TestSiteResource_SSLPointerEncoding(t *testing.T) {
+	boolVal := func(b bool) *bool { return &b }
+	cases := []struct {
+		name string
+		ssl  *bool
+		want string // "" means key must be absent
+	}{
+		{"nil omits ssl", nil, ""},
+		{"false sends false", boolVal(false), "false"},
+		{"true sends true", boolVal(true), "true"},
+	}
+
+	for _, tc := range cases {
+		t.Run("create/"+tc.name, func(t *testing.T) {
+			var gotBody map[string]json.RawMessage
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+					t.Errorf("decode: %v", err)
+					http.Error(w, "bad body", http.StatusBadRequest)
+					return
+				}
+				writeEnvelope(t, w, http.StatusCreated, map[string]any{
+					"siteResourceId": 8,
+					"mode":           "http",
+				})
+			})
+
+			if _, err := c.CreateSiteResource(context.Background(), &CreateSiteResourceRequest{
+				Name:            "http-thing",
+				SiteID:          5,
+				Mode:            "http",
+				Destination:     "10.0.0.1",
+				SSL:             tc.ssl,
+				DomainID:        "dom-1",
+				Subdomain:       "app",
+				Scheme:          "http",
+				DestinationPort: 8080,
+				RoleIDs:         []int{},
+				UserIDs:         []string{},
+				ClientIDs:       []int{},
+			}); err != nil {
+				t.Fatalf("CreateSiteResource: %v", err)
+			}
+
+			raw, present := gotBody["ssl"]
+			if tc.want == "" {
+				if present {
+					t.Errorf("ssl should be omitted, got %s", raw)
+				}
+			} else if !present || string(raw) != tc.want {
+				t.Errorf("ssl = %q (present=%v), want %s", raw, present, tc.want)
+			}
+		})
+
+		t.Run("update/"+tc.name, func(t *testing.T) {
+			var gotBody map[string]json.RawMessage
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+					t.Errorf("decode: %v", err)
+					http.Error(w, "bad body", http.StatusBadRequest)
+					return
+				}
+				writeEnvelope(t, w, http.StatusOK, map[string]any{
+					"siteResourceId": 8,
+					"mode":           "http",
+				})
+			})
+
+			if _, err := c.UpdateSiteResource(context.Background(), 8, &UpdateSiteResourceRequest{
+				Name:            "http-thing",
+				SiteID:          5,
+				Mode:            "http",
+				Destination:     "10.0.0.1",
+				SSL:             tc.ssl,
+				DomainID:        "dom-1",
+				Subdomain:       "app",
+				Scheme:          "http",
+				DestinationPort: 8080,
+				RoleIDs:         []int{},
+				UserIDs:         []string{},
+				ClientIDs:       []int{},
+			}); err != nil {
+				t.Fatalf("UpdateSiteResource: %v", err)
+			}
+
+			if string(gotBody["mode"]) != `"http"` {
+				t.Errorf("mode = %s, want \"http\"", gotBody["mode"])
+			}
+			raw, present := gotBody["ssl"]
+			if tc.want == "" {
+				if present {
+					t.Errorf("ssl should be omitted, got %s", raw)
+				}
+			} else if !present || string(raw) != tc.want {
+				t.Errorf("ssl = %q (present=%v), want %s", raw, present, tc.want)
+			}
+		})
 	}
 }
 

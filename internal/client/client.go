@@ -1142,9 +1142,11 @@ type SiteResource struct {
 //   - `http`: needs `DomainID`, `Subdomain`, `Scheme` (http|https) and
 //     `DestinationPort`. The server rejects `mode = "http"` without
 //     scheme+destinationPort set with HTTP 400 "HTTP mode requires
-//     scheme (http or https) and a valid destination port". `Alias`
-//     is null in this mode; `TCPPortRange` / `UDPPortRange` are
-//     auto-filled by the server (`"443,80"` and `""` respectively).
+//     scheme (http or https) and a valid destination port". `SSL` is
+//     an optional `*bool` so explicit `false` is sent and `nil` lets
+//     the server pick. `Alias` is null in this mode; `TCPPortRange` /
+//     `UDPPortRange` are auto-filled by the server (`"443,80"` and
+//     `""` respectively).
 //
 // `proxyPort` is NOT a valid create input despite appearing on the
 // wire response - the server fills it itself (`null` in every
@@ -1169,6 +1171,7 @@ type CreateSiteResourceRequest struct {
 	ClientIDs      []int    `json:"clientIds"`
 
 	// HTTP-mode-only fields.
+	SSL             *bool  `json:"ssl,omitempty"`
 	DomainID        string `json:"domainId,omitempty"`
 	Subdomain       string `json:"subdomain,omitempty"`
 	Scheme          string `json:"scheme,omitempty"`
@@ -1631,8 +1634,11 @@ func (c *Client) UpdateResource(ctx context.Context, resourceID int, req *Update
 
 // UpdateSiteResourceRequest is the payload for updating a private site resource.
 type UpdateSiteResourceRequest struct {
-	Name        string `json:"name"`
-	SiteID      int    `json:"siteId"`
+	Name   string `json:"name"`
+	SiteID int    `json:"siteId"`
+	// Mode is optional on update, but Pangolin's update handler checks the
+	// request's mode field before provisioning certificates when ssl is true.
+	Mode        string `json:"mode,omitempty"`
 	Destination string `json:"destination"`
 	Alias       string `json:"alias,omitempty"`
 	// Port ranges are pointers so that "" (no ports) is sent as-is.
@@ -1650,6 +1656,7 @@ type UpdateSiteResourceRequest struct {
 
 	// HTTP-mode-only fields. Required when the underlying resource
 	// is in `http` mode; ignored for `cidr` / `host`.
+	SSL             *bool  `json:"ssl,omitempty"`
 	DomainID        string `json:"domainId,omitempty"`
 	Subdomain       string `json:"subdomain,omitempty"`
 	Scheme          string `json:"scheme,omitempty"`

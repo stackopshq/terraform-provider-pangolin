@@ -75,6 +75,7 @@ resource "pangolin_site_resource" "ssh_bastion" {
 - `domain_id` (String) ID of the parent domain (use the `pangolin_domains` data source to discover). Required for `mode = http`; ignored for `cidr` / `host`.
 - `pam_mode` (String) PAM (Pluggable Authentication Module) mode for SSH-backed site resources. One of `passthrough` or `push`. 1.19+ only - pre-1.19 servers leave this null.
 - `scheme` (String) Protocol scheme of the upstream backend. Required for `mode = http`; ignored for `cidr` / `host`. One of `http`, `https`.
+- `ssl` (Boolean) Whether the site serves this resource over HTTPS, with a certificate from Pangolin. Only valid for `mode = http`. Leave unset to let the server pick (currently defaults to `false`).
 - `subdomain` (String) Subdomain to host the proxy at - combined with `domain_id` to produce `full_domain`. Required for `mode = http`; ignored for `cidr` / `host`.
 - `tcp_port_range` (String) TCP port range string. `*` for all, `` for none, or specific ports/ranges (e.g. `80,443,8080-8090`). For `mode = http` the server auto-assigns `"443,80"` and ignores any value set here.
 - `udp_port_range` (String) UDP port range string. '*' for all, '' for none, or specific ports/ranges.
@@ -90,7 +91,6 @@ resource "pangolin_site_resource" "ssh_bastion" {
 - `network_id` (Number) The numeric network ID the resource is bound to.
 - `nice_id` (String) The human-readable ID.
 - `proxy_port` (Number) The proxy-facing port (server-assigned, read-only). The Pangolin API does NOT accept this as a create input - passing it returns `Validation error: Unrecognized key: "proxyPort"`.
-- `ssl` (Boolean) Whether SSL is terminated by the proxy in front of this resource.
 
 ## Import
 

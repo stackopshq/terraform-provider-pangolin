@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
@@ -21,8 +22,9 @@ import (
 )
 
 var (
-	_ resource.Resource                = &SitePrivateResource{}
-	_ resource.ResourceWithImportState = &SitePrivateResource{}
+	_ resource.Resource                   = &SitePrivateResource{}
+	_ resource.ResourceWithImportState    = &SitePrivateResource{}
+	_ resource.ResourceWithValidateConfig = &SitePrivateResource{}
 )
 
 // SitePrivateResource defines the resource implementation.
@@ -187,7 +189,8 @@ func (r *SitePrivateResource) Schema(_ context.Context, _ resource.SchemaRequest
 				},
 			},
 			"ssl": schema.BoolAttribute{
-				Description: "Whether SSL is terminated by the proxy in front of this resource.",
+				Description: "Whether the site serves this resource over HTTPS, with a certificate from Pangolin. Only valid for `mode = http`. Leave unset to let the server pick (currently defaults to `false`).",
+				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.Bool{
 					boolplanmodifier.UseStateForUnknown(),
@@ -267,6 +270,23 @@ func (r *SitePrivateResource) Schema(_ context.Context, _ resource.SchemaRequest
 	}
 }
 
+func (r *SitePrivateResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var ssl types.Bool
+	var mode types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("ssl"), &ssl)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("mode"), &mode)...)
+	if resp.Diagnostics.HasError() || ssl.IsNull() || ssl.IsUnknown() || mode.IsNull() || mode.IsUnknown() {
+		return
+	}
+	if mode.ValueString() != "http" {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("ssl"),
+			"ssl is only valid for HTTP site resources",
+			fmt.Sprintf("ssl cannot be set when mode = %q; omit ssl unless mode = \"http\".", mode.ValueString()),
+		)
+	}
+}
+
 func (r *SitePrivateResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	if req.ProviderData == nil {
 		return
@@ -286,6 +306,20 @@ func (r *SitePrivateResource) Create(ctx context.Context, req resource.CreateReq
 		return
 	}
 
+	if plan.Mode.ValueString() != "http" && !plan.SSL.IsNull() && !plan.SSL.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("ssl"),
+			"ssl is only valid for HTTP site resources",
+			fmt.Sprintf("ssl cannot be set when mode = %q; omit ssl unless mode = \"http\".", plan.Mode.ValueString()),
+		)
+		return
+	}
+
+	var ssl *bool
+	if plan.Mode.ValueString() == "http" {
+		ssl = tfconv.PtrFromKnownBool(plan.SSL)
+	}
+
 	siteRes, err := r.client.CreateSiteResource(ctx, &client.CreateSiteResourceRequest{
 		Name:            plan.Name.ValueString(),
 		SiteID:          int(plan.SiteID.ValueInt64()),
@@ -297,6 +331,7 @@ func (r *SitePrivateResource) Create(ctx context.Context, req resource.CreateReq
 		DisableICMP:     plan.DisableICMP.ValueBool(),
 		AuthDaemonMode:  plan.AuthDaemonMode.ValueString(),
 		PamMode:         plan.PamMode.ValueString(),
+		SSL:             ssl,
 		DomainID:        plan.DomainID.ValueString(),
 		Subdomain:       plan.Subdomain.ValueString(),
 		Scheme:          plan.Scheme.ValueString(),
@@ -353,9 +388,17 @@ func (r *SitePrivateResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
+	var mode string
+	var ssl *bool
+	if plan.Mode.ValueString() == "http" {
+		mode = "http"
+		ssl = tfconv.PtrFromKnownBool(plan.SSL)
+	}
+
 	siteRes, err := r.client.UpdateSiteResource(ctx, int(plan.ID.ValueInt64()), &client.UpdateSiteResourceRequest{
 		Name:            plan.Name.ValueString(),
 		SiteID:          int(plan.SiteID.ValueInt64()),
+		Mode:            mode,
 		Destination:     plan.Destination.ValueString(),
 		Alias:           plan.Alias.ValueString(),
 		TCPPortRange:    tfconv.PtrFromKnownString(plan.TCPPortRange),
@@ -363,6 +406,7 @@ func (r *SitePrivateResource) Update(ctx context.Context, req resource.UpdateReq
 		DisableICMP:     plan.DisableICMP.ValueBool(),
 		AuthDaemonMode:  plan.AuthDaemonMode.ValueString(),
 		PamMode:         plan.PamMode.ValueString(),
+		SSL:             ssl,
 		DomainID:        plan.DomainID.ValueString(),
 		Subdomain:       plan.Subdomain.ValueString(),
 		Scheme:          plan.Scheme.ValueString(),
