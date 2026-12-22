@@ -462,6 +462,7 @@ type Site struct {
 // CreateSiteRequest is the payload for creating a site.
 type CreateSiteRequest struct {
 	Name    string `json:"name"`
+	NiceID  string `json:"niceId,omitempty"`
 	Type    string `json:"type"`
 	NewtID  string `json:"newtId,omitempty"`
 	Secret  string `json:"secret,omitempty"`
@@ -1560,6 +1561,7 @@ func (c *Client) ListUsers(ctx context.Context) ([]User, error) {
 // UpdateSiteRequest is the payload for updating a site.
 type UpdateSiteRequest struct {
 	Name                string `json:"name"`
+	NiceID              string `json:"niceId,omitempty"`
 	DockerSocketEnabled bool   `json:"dockerSocketEnabled"`
 }
 

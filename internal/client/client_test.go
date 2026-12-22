@@ -4141,6 +4141,100 @@ func TestCreateSiteResource_CIDRModeOmitsHTTPFields(t *testing.T) {
 	}
 }
 
+func TestSite_NiceIDEncoding(t *testing.T) {
+	t.Run("create omits empty niceId", func(t *testing.T) {
+		var gotBody map[string]json.RawMessage
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPut || r.URL.Path != "/v1/org/test-org/site" {
+				t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+				http.Error(w, "unexpected", http.StatusBadRequest)
+				return
+			}
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				t.Errorf("decode: %v", err)
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			writeEnvelope(t, w, http.StatusCreated, map[string]any{
+				"siteId": 1, "niceId": "gen-1", "name": "s", "type": "newt",
+			})
+		})
+		if _, err := c.CreateSite(context.Background(), &CreateSiteRequest{
+			Name: "s", Type: "newt", NewtID: "nid", Secret: "nsec", Address: "10.0.0.2",
+		}); err != nil {
+			t.Fatalf("CreateSite: %v", err)
+		}
+		if raw, ok := gotBody["niceId"]; ok {
+			t.Errorf("niceId should be omitted, got %s", raw)
+		}
+	})
+
+	t.Run("create sends custom niceId", func(t *testing.T) {
+		var gotBody map[string]json.RawMessage
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				t.Errorf("decode: %v", err)
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			writeEnvelope(t, w, http.StatusCreated, map[string]any{
+				"siteId": 1, "niceId": "paris-01", "name": "s", "type": "newt",
+			})
+		})
+		if _, err := c.CreateSite(context.Background(), &CreateSiteRequest{
+			Name: "s", NiceID: "paris-01", Type: "newt", NewtID: "nid", Secret: "nsec", Address: "10.0.0.2",
+		}); err != nil {
+			t.Fatalf("CreateSite: %v", err)
+		}
+		if string(gotBody["niceId"]) != `"paris-01"` {
+			t.Errorf("niceId = %s, want \"paris-01\"", gotBody["niceId"])
+		}
+	})
+
+	t.Run("update omits empty niceId and sends non-empty niceId", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			niceID string
+			want   string
+		}{
+			{"empty", "", ""},
+			{"set", "paris-02", `"paris-02"`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotBody map[string]json.RawMessage
+				c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodPost || r.URL.Path != "/v1/site/7" {
+						t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+						http.Error(w, "unexpected", http.StatusBadRequest)
+						return
+					}
+					if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+						t.Errorf("decode: %v", err)
+						http.Error(w, "bad body", http.StatusBadRequest)
+						return
+					}
+					writeEnvelope(t, w, http.StatusOK, map[string]any{
+						"siteId": 7, "niceId": "paris-02", "name": "s", "type": "newt",
+					})
+				})
+				if _, err := c.UpdateSite(context.Background(), 7, &UpdateSiteRequest{
+					Name: "s", NiceID: tc.niceID, DockerSocketEnabled: true,
+				}); err != nil {
+					t.Fatalf("UpdateSite: %v", err)
+				}
+				raw, ok := gotBody["niceId"]
+				if tc.want == "" {
+					if ok {
+						t.Errorf("niceId should be omitted, got %s", raw)
+					}
+				} else if !ok || string(raw) != tc.want {
+					t.Errorf("niceId = %q (present=%v), want %s", raw, ok, tc.want)
+				}
+			})
+		}
+	})
+}
+
 // --- Resource.sso tolerant decode (Pangolin 1.19 wire quirk, issue #50) ---
 
 func TestResource_UnmarshalJSON_SSOAsBool(t *testing.T) {
