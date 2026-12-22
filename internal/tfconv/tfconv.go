@@ -71,3 +71,14 @@ func PtrFromKnownString(v types.String) *string {
 	s := v.ValueString()
 	return &s
 }
+
+// PtrFromKnownBool returns nil when v is null or unknown, otherwise a
+// pointer to its value (which may be false). Use for optional request fields
+// where false is meaningful and must be sent rather than omitted.
+func PtrFromKnownBool(v types.Bool) *bool {
+	if v.IsNull() || v.IsUnknown() {
+		return nil
+	}
+	b := v.ValueBool()
+	return &b
+}

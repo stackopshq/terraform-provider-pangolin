@@ -1,10 +1,16 @@
 package resources
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/stackopshq/terraform-provider-pangolin/internal/client"
 )
 
@@ -270,5 +276,297 @@ func TestSiteResource_JSONRoundTrip(t *testing.T) {
 	}
 	if m.FullDomain.ValueString() != "api.example.com" {
 		t.Errorf("FullDomain lost across round-trip")
+	}
+}
+
+func validateSiteResourceConfig(t *testing.T, mode, ssl tftypes.Value) int {
+	t.Helper()
+	ctx := context.Background()
+	r := &SitePrivateResource{}
+	var sresp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &sresp)
+	objType := sresp.Schema.Type().TerraformType(ctx).(tftypes.Object)
+
+	vals := map[string]tftypes.Value{}
+	for name, typ := range objType.AttributeTypes {
+		vals[name] = tftypes.NewValue(typ, nil)
+	}
+	vals["mode"] = mode
+	vals["ssl"] = ssl
+
+	req := resource.ValidateConfigRequest{
+		Config: tfsdk.Config{Schema: sresp.Schema, Raw: tftypes.NewValue(objType, vals)},
+	}
+	var resp resource.ValidateConfigResponse
+	r.ValidateConfig(ctx, req, &resp)
+	return resp.Diagnostics.ErrorsCount()
+}
+
+func TestSitePrivateResourceValidateConfig_SSLRequiresHTTPMode(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mode       tftypes.Value
+		ssl        tftypes.Value
+		wantErrors int
+	}{
+		{"http with ssl true", tftypes.NewValue(tftypes.String, "http"), tftypes.NewValue(tftypes.Bool, true), 0},
+		{"http with ssl false", tftypes.NewValue(tftypes.String, "http"), tftypes.NewValue(tftypes.Bool, false), 0},
+		{"http with ssl null", tftypes.NewValue(tftypes.String, "http"), tftypes.NewValue(tftypes.Bool, nil), 0},
+		{"cidr with ssl null", tftypes.NewValue(tftypes.String, "cidr"), tftypes.NewValue(tftypes.Bool, nil), 0},
+		{"host with ssl null", tftypes.NewValue(tftypes.String, "host"), tftypes.NewValue(tftypes.Bool, nil), 0},
+		{"cidr with ssl true", tftypes.NewValue(tftypes.String, "cidr"), tftypes.NewValue(tftypes.Bool, true), 1},
+		{"cidr with ssl false", tftypes.NewValue(tftypes.String, "cidr"), tftypes.NewValue(tftypes.Bool, false), 1},
+		{"host with ssl true", tftypes.NewValue(tftypes.String, "host"), tftypes.NewValue(tftypes.Bool, true), 1},
+		{"host with ssl false", tftypes.NewValue(tftypes.String, "host"), tftypes.NewValue(tftypes.Bool, false), 1},
+		{"unknown mode with ssl true", tftypes.NewValue(tftypes.String, tftypes.UnknownValue), tftypes.NewValue(tftypes.Bool, true), 0},
+		{"host with unknown ssl", tftypes.NewValue(tftypes.String, "host"), tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validateSiteResourceConfig(t, tc.mode, tc.ssl); got != tc.wantErrors {
+				t.Errorf("ValidateConfig errors = %d, want %d", got, tc.wantErrors)
+			}
+		})
+	}
+}
+
+func siteResourcePlan(t *testing.T, r *SitePrivateResource, m SitePrivateResourceModel) (tfsdk.Plan, tfsdk.State) {
+	t.Helper()
+	ctx := context.Background()
+	var sresp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &sresp)
+	plan := tfsdk.Plan{Schema: sresp.Schema}
+	if diags := plan.Set(ctx, &m); diags.HasError() {
+		t.Fatalf("plan.Set: %v", diags)
+	}
+	state := tfsdk.State{Schema: sresp.Schema}
+	return plan, state
+}
+
+func TestSitePrivateResourceCreate_SSL(t *testing.T) {
+	cases := []struct {
+		name      string
+		mode      string
+		planSSL   types.Bool
+		serverSSL bool
+		wantWire  string // "" means absent
+		wantErr   bool
+	}{
+		{"http ssl false", "http", types.BoolValue(false), false, "false", false},
+		{"http ssl true", "http", types.BoolValue(true), true, "true", false},
+		{"http ssl unknown omits field", "http", types.BoolUnknown(), false, "", false},
+		{"cidr omits ssl when unknown", "cidr", types.BoolUnknown(), false, "", false},
+		{"host omits ssl when unknown", "host", types.BoolUnknown(), false, "", false},
+		{"cidr rejects configured ssl at apply time", "cidr", types.BoolValue(true), false, "", true},
+		{"host rejects configured ssl at apply time", "host", types.BoolValue(false), false, "", true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			var gotBody map[string]json.RawMessage
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				called = true
+				if req.Method != http.MethodPut || req.URL.Path != "/v1/org/org1/site-resource" {
+					t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
+					http.Error(w, "unexpected request", http.StatusBadRequest)
+					return
+				}
+				if err := json.NewDecoder(req.Body).Decode(&gotBody); err != nil {
+					t.Errorf("decode: %v", err)
+					http.Error(w, "bad body", http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": true,
+					"status":  http.StatusCreated,
+					"data": map[string]any{
+						"siteResourceId": 10,
+						"niceId":         "nice-10",
+						"name":           "svc",
+						"mode":           tc.mode,
+						"destination":    "10.0.0.1",
+						"ssl":            tc.serverSSL,
+						"enabled":        true,
+					},
+				})
+			}))
+			defer srv.Close()
+
+			r := &SitePrivateResource{
+				client: &client.Client{BaseURL: srv.URL, APIKey: "k", OrgID: "org1", HTTPClient: srv.Client()},
+			}
+			m := SitePrivateResourceModel{
+				SiteID:         types.Int64Value(5),
+				Name:           types.StringValue("svc"),
+				Mode:           types.StringValue(tc.mode),
+				Destination:    types.StringValue("10.0.0.1"),
+				AuthDaemonMode: types.StringValue("site"),
+				SSL:            tc.planSSL,
+			}
+			if tc.mode == "http" {
+				m.DomainID = types.StringValue("dom-1")
+				m.Subdomain = types.StringValue("svc")
+				m.Scheme = types.StringValue("http")
+				m.DestinationPort = types.Int64Value(8080)
+			} else {
+				m.Alias = types.StringValue("svc.internal")
+			}
+
+			plan, state := siteResourcePlan(t, r, m)
+
+			var resp resource.CreateResponse
+			resp.State = state
+			r.Create(context.Background(), resource.CreateRequest{Plan: plan}, &resp)
+			if tc.wantErr {
+				if !resp.Diagnostics.HasError() {
+					t.Fatalf("expected error diagnostic, got none")
+				}
+				if called {
+					t.Errorf("API should not be called when Create rejects ssl on %s mode", tc.mode)
+				}
+				return
+			}
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("Create diagnostics: %v", resp.Diagnostics)
+			}
+
+			raw, present := gotBody["ssl"]
+			if tc.wantWire == "" {
+				if present {
+					t.Errorf("wire ssl should be absent, got %s", raw)
+				}
+			} else if !present || string(raw) != tc.wantWire {
+				t.Errorf("wire ssl = %q (present=%v), want %s", raw, present, tc.wantWire)
+			}
+
+			var out SitePrivateResourceModel
+			if diags := resp.State.Get(context.Background(), &out); diags.HasError() {
+				t.Fatalf("state.Get: %v", diags)
+			}
+			if out.SSL.ValueBool() != tc.serverSSL {
+				t.Errorf("state SSL = %v, want %v", out.SSL.ValueBool(), tc.serverSSL)
+			}
+		})
+	}
+}
+
+func TestSitePrivateResourceUpdate_SSL(t *testing.T) {
+	cases := []struct {
+		name         string
+		mode         string
+		planSSL      types.Bool
+		serverSSL    bool
+		wantWireSSL  string // "" means absent
+		wantWireMode string // "" means absent
+	}{
+		{"http sets ssl false", "http", types.BoolValue(false), false, "false", `"http"`},
+		{"http sets ssl true", "http", types.BoolValue(true), true, "true", `"http"`},
+		{"http unknown ssl omits ssl but sends mode", "http", types.BoolUnknown(), false, "", `"http"`},
+		{"http null ssl omits ssl but sends mode", "http", types.BoolNull(), false, "", `"http"`},
+		{"cidr omits ssl and mode even when false in plan", "cidr", types.BoolValue(false), false, "", ""},
+		{"host omits ssl and mode even when false in plan", "host", types.BoolValue(false), false, "", ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotBody map[string]json.RawMessage
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch req.Method {
+				case http.MethodGet:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"success": true,
+						"status":  http.StatusOK,
+						"data":    map[string]any{},
+					})
+				case http.MethodPost:
+					if req.URL.Path != "/v1/site-resource/10" {
+						t.Errorf("unexpected path %s", req.URL.Path)
+						http.Error(w, "unexpected path", http.StatusBadRequest)
+						return
+					}
+					if err := json.NewDecoder(req.Body).Decode(&gotBody); err != nil {
+						t.Errorf("decode: %v", err)
+						http.Error(w, "bad body", http.StatusBadRequest)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"success": true,
+						"status":  http.StatusOK,
+						"data": map[string]any{
+							"siteResourceId": 10,
+							"niceId":         "nice-10",
+							"name":           "svc",
+							"mode":           tc.mode,
+							"destination":    "10.0.0.1",
+							"ssl":            tc.serverSSL,
+							"enabled":        true,
+						},
+					})
+				default:
+					t.Errorf("unexpected %s %s", req.Method, req.URL.Path)
+					http.Error(w, "unexpected method", http.StatusMethodNotAllowed)
+				}
+			}))
+			defer srv.Close()
+
+			r := &SitePrivateResource{
+				client: &client.Client{BaseURL: srv.URL, APIKey: "k", OrgID: "org1", HTTPClient: srv.Client()},
+			}
+			m := SitePrivateResourceModel{
+				ID:             types.Int64Value(10),
+				SiteID:         types.Int64Value(5),
+				Name:           types.StringValue("svc"),
+				Mode:           types.StringValue(tc.mode),
+				Destination:    types.StringValue("10.0.0.1"),
+				AuthDaemonMode: types.StringValue("site"),
+				SSL:            tc.planSSL,
+			}
+			if tc.mode == "http" {
+				m.DomainID = types.StringValue("dom-1")
+				m.Subdomain = types.StringValue("svc")
+				m.Scheme = types.StringValue("http")
+				m.DestinationPort = types.Int64Value(8080)
+			} else {
+				m.Alias = types.StringValue("svc.internal")
+			}
+
+			plan, state := siteResourcePlan(t, r, m)
+
+			var resp resource.UpdateResponse
+			resp.State = state
+			r.Update(context.Background(), resource.UpdateRequest{Plan: plan}, &resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("Update diagnostics: %v", resp.Diagnostics)
+			}
+
+			rawSSL, hasSSL := gotBody["ssl"]
+			if tc.wantWireSSL == "" {
+				if hasSSL {
+					t.Errorf("wire ssl should be absent, got %s", rawSSL)
+				}
+			} else if !hasSSL || string(rawSSL) != tc.wantWireSSL {
+				t.Errorf("wire ssl = %q (present=%v), want %s", rawSSL, hasSSL, tc.wantWireSSL)
+			}
+
+			rawMode, hasMode := gotBody["mode"]
+			if tc.wantWireMode == "" {
+				if hasMode {
+					t.Errorf("wire mode should be absent, got %s", rawMode)
+				}
+			} else if !hasMode || string(rawMode) != tc.wantWireMode {
+				t.Errorf("wire mode = %q (present=%v), want %s", rawMode, hasMode, tc.wantWireMode)
+			}
+
+			var out SitePrivateResourceModel
+			if diags := resp.State.Get(context.Background(), &out); diags.HasError() {
+				t.Fatalf("state.Get: %v", diags)
+			}
+			if out.SSL.ValueBool() != tc.serverSSL {
+				t.Errorf("state SSL = %v, want %v", out.SSL.ValueBool(), tc.serverSSL)
+			}
+		})
 	}
 }
